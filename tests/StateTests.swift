@@ -1,0 +1,50 @@
+import Foundation
+
+func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() { fatalError(message) }
+}
+
+var model = ConnectionModel()
+expect(model.canStart && !model.canStop, "Idle buttons")
+model.begin("start", authorized: true)
+expect(model.phase == .authorizing && !model.canStart && !model.canStop, "Authorization locks buttons")
+model.receive(BackendStatus(state: "stopped"))
+expect(model.phase == .authorizing && !model.canStart, "Polling cannot reset authorization")
+model.finish(BackendStatus(schema: 2, state: "starting"))
+expect(model.phase == .starting && !model.canStart, "Starting cannot double-start")
+model.receive(BackendStatus(schema: 2, state: "connected"))
+expect(model.phase == .connected && !model.canStart && model.canStop, "Connected buttons")
+model.begin("stop", authorized: false)
+model.receive(BackendStatus(schema: 2, state: "connected"))
+expect(model.phase == .stopping && !model.canStop && !model.canStart, "Stop cannot bounce back")
+model.finish(BackendStatus(state: "stopped"))
+expect(model.phase == .idle && model.canStart, "Stopped restores Start")
+model.begin("start", authorized: true)
+model.finish(BackendStatus(state: "stopped"), error: "Permission cancelled")
+model.receive(BackendStatus(state: "stopped"))
+expect(model.phase == .failed && model.message == "Permission cancelled" && model.canStart, "Cancellation stays visible")
+model.begin("sync", authorized: true)
+model.finish(BackendStatus(state: "connected", pid: 1, profile: "Old profile", legacy: true))
+expect(model.phase == .connected && model.canStop, "Old Terminal session is adopted")
+model.receive(BackendStatus(state: "unknown", requires_sync: true))
+expect(!model.canStart && model.canRepair, "Unreadable status is not disconnected")
+model.receive(BackendStatus(state: "error", needs_recovery: true))
+expect(model.phase == .recoveryRequired && !model.canStart && model.canRepair, "Recovery gates start")
+let now = Date().timeIntervalSince1970
+let stale = BackendStatus(schema: 2, state: "connected", pid: 12, updated_at: now - 20)
+expect(stale.validated(now: now, isAlive: { _ in true }).phase == "recoveryRequired", "Stale heartbeat rejected")
+let current = BackendStatus(schema: 2, state: "connected", pid: 12, updated_at: now)
+expect(current.validated(now: now, isAlive: { _ in false }).phase == "recoveryRequired", "Dead process rejected")
+expect(current.validated(now: now, isAlive: { _ in true }).phase == "connected", "Healthy root process recognized")
+print("Swift state transitions: passed")
+let translations = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+Localizer.table = try JSONDecoder().decode([String: String].self, from: translations)
+AppLanguage.current = "en"
+expect(L("Başlat") == "Start", "English default label")
+expect(L("Bağlantı kapandı; önceki ağ ayarları geri yüklendi.") == "Disconnected; previous network settings were restored.", "English backend status")
+expect(L("HATA: TUN rotası doğrulanamadı; bağlantı açılmadı.").contains("Could not verify"), "Composed error translated")
+AppLanguage.current = "tr"
+expect(L("Start") == "Başlat", "Turkish reverse translation")
+expect(L("Recommended (1 byte)") == "Önerilen (1 bayt)", "Existing English session profile in Turkish")
+expect(L("Başlat") == "Başlat", "Turkish source label remains stable")
+print("English/Turkish localization: passed")
