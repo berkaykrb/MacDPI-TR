@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+dist/
+vendor/spoofdpi
+vendor/*.tmp
+__pycache__/
+*.pyc
+*.log
+*.app/
+*.zip
