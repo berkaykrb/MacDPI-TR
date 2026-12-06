@@ -1,0 +1,8 @@
+{
+  "engine": "SpoofDPI",
+  "version": "1.7.0",
+  "arch": "arm64",
+  "url": "https://github.com/xvzc/spoofdpi/releases/download/v1.7.0/spoofdpi_1.7.0_darwin_arm64.tar.gz",
+  "archive_sha256": "9eb954eebcf1beb5b40c743c9b3d3c1179c75a75e8b68be47ce268f80a45ccbc",
+  "binary_sha256": "66548b43dce24011b58c52b9e297d462359c9f30d1e3f11f1a0e251fd0da6cbe"
+}
