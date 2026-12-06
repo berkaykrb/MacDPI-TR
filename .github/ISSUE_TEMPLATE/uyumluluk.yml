@@ -1,0 +1,46 @@
+name: Sağlayıcı uyumluluk sonucu
+description: Bir Türkiye sağlayıcısındaki bağlantı sonucunu paylaş.
+title: "[Uyumluluk] "
+body:
+  - type: dropdown
+    id: provider
+    attributes:
+      label: İnternet sağlayıcısı
+      options:
+        - Turkcell Superonline
+        - Türk Telekom / TTNET
+        - TurkNet
+        - Vodafone Net
+        - Türksat Kablonet
+        - Diğer
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Ortam
+      description: Uygulama sürümü, macOS sürümü ve bağlantı türü (fiber, DSL, kablo veya mobil).
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Kullanılan profil
+      options:
+        - Önerilen (1 bayt TLS + Google DoH)
+        - Dengeli (8 bayt TLS + Cloudflare DoH)
+        - Alternatif SNI
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Sonuçlar
+      description: HTTPS erişimi, oturum açma, Discord sesli sohbeti ve Roblox oyununa katılma sonuçlarını ayrı ayrı belirt. Denemediğin özellikler için denenmedi yaz.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Ek bilgi (isteğe bağlı)
+      description: IP adresi, parola veya kişisel bilgi paylaşma. Günlük gerekiyorsa yalnızca ilgili ve temizlenmiş hata satırını ekle.

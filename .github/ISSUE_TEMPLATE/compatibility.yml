@@ -1,0 +1,46 @@
+name: Provider compatibility report (English)
+description: Report connection results on a network in Türkiye.
+title: "[Compatibility] "
+body:
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Internet provider
+      options:
+        - Turkcell Superonline
+        - Türk Telekom / TTNET
+        - TurkNet
+        - Vodafone Net
+        - Türksat Kablonet
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: App version, macOS version and connection type (fiber, DSL, cable or mobile).
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options:
+        - Recommended (1-byte TLS + Google DoH)
+        - Balanced (8-byte TLS + Cloudflare DoH)
+        - Alternative SNI
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Results
+      description: Report HTTPS access, sign-in, Discord voice chat and joining Roblox games separately. Mark untested features as not tested.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional details (optional)
+      description: Do not include IP addresses, passwords or personal information. If needed, include only relevant redacted error lines.
