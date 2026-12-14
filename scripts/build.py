@@ -10,7 +10,7 @@ import tempfile
 from fetch_engine import fetch
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 
 def make_icon(destination, cache):
     iconset = cache / 'AppIcon.iconset'
@@ -55,7 +55,7 @@ def main():
         make_icon(resources / 'AppIcon.icns', cache)
         info = {
             'CFBundleName': 'MacDPI TR', 'CFBundleDisplayName': 'MacDPI TR',
-            'CFBundleIdentifier': 'dev.macdpi.tr', 'CFBundleVersion': '4',
+            'CFBundleIdentifier': 'dev.macdpi.tr', 'CFBundleVersion': '5',
             'CFBundleShortVersionString': VERSION, 'CFBundlePackageType': 'APPL',
             'CFBundleExecutable': 'MacDPI-TR', 'LSMinimumSystemVersion': '13.0',
             'NSHighResolutionCapable': True,

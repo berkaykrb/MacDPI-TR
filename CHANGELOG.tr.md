@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [Türkçe](CHANGELOG.tr.md)
 
+## 1.4.0
+
+- İngilizce/Türkçe, tercihi kaydedilen otomatik yeniden bağlanma checkbox'ı eklendi; varsayılan kapalıdır.
+- Motor kapanması, ağ değişimi ve art arda DNS erişim hatalarında arka planda yeni yetkilendirme istemeden yeniden bağlanma eklendi.
+- Artan bekleme süreleri, deneme/geri sayım durumu ve bağlantı açıkken ayarı değiştirme desteği eklendi.
+- Manuel Durdur, beklerken ayarı kapatma ve geri yükleme/yapılandırma hataları istenmeyen yeniden bağlantı oluşturmaz.
+
 ## 1.3.0
 
 - İngilizce varsayılan arayüz dili oldu; tercihi kaydedilen Türkçe dil seçeneği eklendi.

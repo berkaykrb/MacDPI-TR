@@ -10,6 +10,16 @@ Arayüz varsayılan olarak İngilizce açılır. Sağ üstteki dil menüsünden 
 
 macOS için Türkçe, yerel bir SpoofDPI arayüzü. Türkiye'de Discord ve Roblox gibi hizmetlere DPI tabanlı erişim engellerini aşmayı denemek için üç profil içerir. Windows GoodbyeDPI'nin bir portu değildir.
 
+## Otomatik yeniden bağlanma
+
+**Bağlantı koptuğunda otomatik yeniden bağlan** kutusunu işaretlediğinde kurulmuş bir bağlantı; motorun kapanması, fiziksel ağ/IP değişimi veya art arda üç DNS erişim kontrolünün başarısız olması sonrasında yeniden denenir. Ayar varsayılan olarak kapalıdır ve tercihin kaydedilir. Güncel bir bağlantıda değiştirdiğinde yeni yönetici izni istemeden hemen uygulanır; eski sürümle açılmış oturumda bir sonraki Başlat işleminde devreye girer.
+
+Arka plan süreci her denemeden önce önceki ayarları geri yükler ve aynı profille tekrar bağlanır. Beklemeler 2, 4, 8, 16 ve en fazla 30 saniye olur. Arayüz **Yeniden bağlanıyor…**, deneme sayısı ve geri sayımı gösterir; **Durdur** kullanılabilir. Bağlantı en az bir dakika sağlıklı kaldığında bekleme süresi sıfırlanır.
+
+**Durdur her zaman yeniden denemeyi iptal eder.** Bekleme sırasında kutunun işaretini kaldırmak da denemeyi iptal eder. Başarısız ilk kurulum, yapılandırma hatası veya tamamlanmamış geri yükleme otomatik tekrarlanmaz. İlk Başlat işleminde normal macOS izni gerekir. Pencereyi kapatırken **Arka planda sürdür** seçersen özellik çalışmaya devam eder; yeniden başlatma veya arka plan sürecinin zorla sonlandırılması sonrasında elle Başlat gerekir.
+
+Özellik açıkken `example.com` sorguları yerel şifreli DNS yolu üzerinden kontrol edilir. Tek bir başarısız kontrol veya bir sitenin engelli olması tek başına yeniden bağlanmayı tetiklemez.
+
 ## Sağlayıcı uyumluluğu
 
 Uygulama sağlayıcı adı kontrol etmez; TLS parçalama, UDP/QUIC teknikleri ve şifreli DNS kullanır. Aynı yöntemlerle engelleme yapan farklı ağlarda da çalışabilir. Sonuç, sağlayıcının bölgesel altyapısına ve engelleme yöntemine bağlıdır.

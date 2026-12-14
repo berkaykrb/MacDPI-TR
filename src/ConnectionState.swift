@@ -12,11 +12,15 @@ struct BackendStatus: Decodable {
     var needs_recovery: Bool?
     var requires_sync: Bool?
     var legacy: Bool?
+    var auto_reconnect: Bool?
+    var capabilities: [String]?
+    var retry_attempt: Int?
+    var retry_at: Double?
 
     var phase: String { state ?? (pid == nil ? "stopped" : "connected") }
 
     func validated(now: Double, isAlive: (Int32) -> Bool) -> BackendStatus {
-        let active = ["starting", "connected", "stopping", "repairing"].contains(phase)
+        let active = ["starting", "connected", "reconnecting", "stopping", "repairing"].contains(phase)
         guard active else { return self }
         let alive = pid.map(isAlive) ?? false
         let fresh = schema != 2 || now - (updated_at ?? 0) <= 8
@@ -28,7 +32,7 @@ struct BackendStatus: Decodable {
 }
 
 enum ConnectionPhase: String {
-    case idle, authorizing, starting, connected, stopping, repairing, unknown, failed, recoveryRequired
+    case idle, authorizing, starting, connected, reconnecting, stopping, repairing, unknown, failed, recoveryRequired
 }
 
 struct ConnectionModel {
@@ -37,10 +41,10 @@ struct ConnectionModel {
     private(set) var message = ""
     private(set) var pendingAction: String?
     private var failureMessage: String?
-    var isBusy: Bool { [.authorizing, .starting, .stopping, .repairing].contains(phase) }
+    var isBusy: Bool { [.authorizing, .starting, .reconnecting, .stopping, .repairing].contains(phase) }
     var canStart: Bool { pendingAction == nil && (phase == .idle || (phase == .failed && backend.needs_recovery != true)) }
-    var canStop: Bool { pendingAction == nil && [.starting, .connected].contains(phase) }
-    var canRepair: Bool { pendingAction == nil && ![.starting, .connected, .stopping, .repairing].contains(phase) }
+    var canStop: Bool { pendingAction == nil && [.starting, .connected, .reconnecting].contains(phase) }
+    var canRepair: Bool { pendingAction == nil && ![.starting, .connected, .reconnecting, .stopping, .repairing].contains(phase) }
 
     mutating func begin(_ action: String, authorized: Bool) {
         pendingAction = action
@@ -61,6 +65,7 @@ struct ConnectionModel {
         switch snapshot.phase {
         case "starting": phase = .starting
         case "connected": phase = .connected
+        case "reconnecting": phase = .reconnecting
         case "stopping": phase = .stopping
         case "repairing": phase = .repairing
         case "unknown": phase = .unknown
