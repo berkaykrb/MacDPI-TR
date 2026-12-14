@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [Türkçe](CHANGELOG.tr.md)
 
+## 1.4.0
+
+- Added a saved, opt-in automatic reconnect checkbox in English and Turkish.
+- Reconnects established sessions after engine exits, network changes and repeated DNS-path failures, in the background without repeated authorization.
+- Added bounded retry backoff, attempt/countdown status and live setting changes over the owner-verified local socket.
+- Manual Stop, disabling during backoff and cleanup/configuration failures cannot trigger unwanted reconnects.
+
 ## 1.3.0
 
 - English is the default UI language; Turkish is available from a saved in-app language menu.

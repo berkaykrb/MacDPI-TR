@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let syncButton = NSButton(title: L("Durumu eşitle"), target: nil, action: nil)
     let repairButton = NSButton(title: L("Ağ ayarlarını onar"), target: nil, action: nil)
     let testButton = NSButton(title: L("Erişimi test et"), target: nil, action: nil)
+    let reconnectCheckbox = NSButton(checkboxWithTitle: L("Bağlantı koptuğunda otomatik yeniden bağlan"), target: nil, action: nil)
+    let reconnectHint = NSTextField(wrappingLabelWithString: "")
+    var reconnectAcknowledgement: (value: Bool, deadline: Date)?
+    var reconnectSettingInFlight = false
+    var reconnectNotice = ""
     var model = ConnectionModel()
     var timer: Timer?
     var testRunning = false
@@ -40,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.submenu = appMenu
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 600),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 660),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "MacDPI TR"
         window.center()
@@ -106,6 +111,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         row.spacing = 10
         root.addArrangedSubview(row)
 
+        reconnectCheckbox.target = self
+        reconnectCheckbox.action = #selector(reconnectSettingChanged)
+        reconnectCheckbox.state = UserDefaults.standard.bool(forKey: "autoReconnect") ? .on : .off
+        reconnectCheckbox.toolTip = L("Pencere kapalıyken de yeniden dener. Durdur düğmesi yeniden bağlanmayı iptal eder.")
+        root.addArrangedSubview(reconnectCheckbox)
+        reconnectHint.font = .systemFont(ofSize: 11)
+        reconnectHint.textColor = .secondaryLabelColor
+        root.addArrangedSubview(reconnectHint)
+        reconnectHint.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+
         let note = noteLabel
         note.stringValue =
             L("Bağlantı arka planda çalışır. Başlatırken macOS yönetici izni isteyebilir. Terminal penceresi açılmaz.\n\n") +
@@ -127,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tools.spacing = 8
         root.addArrangedSubview(tools)
         let foot = footLabel
-        foot.stringValue = L("Sürüm 1.3.0 · SpoofDPI 1.7.0 · Apple Silicon")
+        foot.stringValue = L("Sürüm 1.4.0 · SpoofDPI 1.7.0 · Apple Silicon")
         foot.font = .systemFont(ofSize: 10)
         foot.textColor = .tertiaryLabelColor
         root.addArrangedSubview(foot)
@@ -212,7 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func start() {
         guard model.canStart else { return }
-        operation("start", extra: ["--profile", profileKeys[profiles.indexOfSelectedItem], "--owner-uid", String(getuid())], privileged: true)
+        reconnectNotice = ""
+        operation("start", extra: ["--profile", profileKeys[profiles.indexOfSelectedItem], "--owner-uid", String(getuid()),
+            "--auto-reconnect", reconnectCheckbox.state == .on ? "on" : "off"], privileged: true)
     }
     @objc func stop() {
         guard model.canStop else { return }
@@ -291,8 +308,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panels: [NSPanel] = []
 
     func refresh() {
-        model.receive(StatusReader.read())
+        let snapshot = StatusReader.read()
+        model.receive(snapshot)
+        let active = ["connected", "reconnecting"].contains(snapshot.phase)
+        if let acknowledgement = reconnectAcknowledgement {
+            if snapshot.auto_reconnect == acknowledgement.value {
+                reconnectAcknowledgement = nil
+                reconnectSettingInFlight = false
+            } else if Date() >= acknowledgement.deadline {
+                reconnectAcknowledgement = nil
+                reconnectSettingInFlight = false
+                reconnectNotice = "Ayar bir sonraki bağlantıda uygulanacak."
+            }
+        } else if active, !reconnectSettingInFlight, reconnectNotice.isEmpty, let enabled = snapshot.auto_reconnect {
+            reconnectCheckbox.state = enabled ? .on : .off
+            UserDefaults.standard.set(enabled, forKey: "autoReconnect")
+        }
+        if active && snapshot.auto_reconnect == nil && reconnectCheckbox.state == .on {
+            reconnectNotice = "Ayar bir sonraki bağlantıda uygulanacak."
+        }
         render()
+    }
+
+    @objc func reconnectSettingChanged() {
+        let enabled = reconnectCheckbox.state == .on
+        UserDefaults.standard.set(enabled, forKey: "autoReconnect")
+        reconnectNotice = ""
+        guard [.connected, .reconnecting].contains(model.phase) else { render(); return }
+        guard model.backend.capabilities?.contains("auto_reconnect") == true else {
+            reconnectNotice = "Ayar bir sonraki bağlantıda uygulanacak."
+            render()
+            return
+        }
+        reconnectSettingInFlight = true
+        render()
+        runCommand(["configure", "--auto-reconnect", enabled ? "on" : "off"], privileged: false) { [weak self] result in
+            guard let self = self else { return }
+            if result.code == 0 {
+                self.reconnectAcknowledgement = (enabled, Date().addingTimeInterval(5))
+            } else {
+                self.reconnectSettingInFlight = false
+                self.reconnectNotice = "Ayar bir sonraki bağlantıda uygulanacak."
+            }
+            self.refresh()
+        }
     }
     func render() {
         let title: String
@@ -313,6 +372,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ((model.backend.legacy == true || model.backend.schema == nil)
                     ? L("Mevcut oturum algılandı. Sonraki başlatmada Terminal açılmayacak.")
                     : L("Arka planda çalışıyor. Durdur ile önceki ağ ayarlarına dönebilirsin."))
+        case .reconnecting:
+            title = L("Yeniden bağlanıyor…")
+            let seconds = max(0, Int(ceil((model.backend.retry_at ?? Date().timeIntervalSince1970) - Date().timeIntervalSince1970)))
+            detail = String(format: L("Deneme %d · %d saniye sonra. İptal etmek için Durdur'a bas."), model.backend.retry_attempt ?? 1, seconds)
         case .stopping:
             title = L("Durduruluyor…")
             detail = L("Önceki ağ ayarların geri yükleniyor.")
@@ -343,6 +406,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncButton.isEnabled = model.pendingAction == nil
         repairButton.isEnabled = model.canRepair
         testButton.isEnabled = !testRunning && !model.isBusy
+        reconnectCheckbox.isEnabled = !reconnectSettingInFlight && model.pendingAction == nil &&
+            ![.authorizing, .starting, .stopping, .repairing].contains(model.phase)
+        reconnectHint.stringValue = reconnectNotice.isEmpty
+            ? L("Pencere kapalıyken de yeniden dener. Durdur düğmesi yeniden bağlanmayı iptal eder.")
+            : L(reconnectNotice)
     }
 
     @objc func languageChanged() {
@@ -355,7 +423,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         testButton.title = L(testRunning ? L("Test ediliyor…") : L("Erişimi test et"))
         logsButton.title = L("Günlükler")
         subtitleLabel.stringValue = L("Türkiye · Discord & Roblox")
-        footLabel.stringValue = L("Sürüm 1.3.0 · SpoofDPI 1.7.0 · Apple Silicon")
+        footLabel.stringValue = L("Sürüm 1.4.0 · SpoofDPI 1.7.0 · Apple Silicon")
+        reconnectCheckbox.title = L("Bağlantı koptuğunda otomatik yeniden bağlan")
+        reconnectCheckbox.toolTip = L("Pencere kapalıyken de yeniden dener. Durdur düğmesi yeniden bağlanmayı iptal eder.")
         noteLabel.stringValue = L("Bağlantı arka planda çalışır. Başlatırken macOS yönetici izni isteyebilir. Terminal penceresi açılmaz.\n\n") +
             L("Bağlandıktan sonra Discord ve Roblox'u yeniden aç. Bitirince Durdur'a bas; önceki ağ ayarların geri yüklenir.\n\n") +
             L("TUN modu deneyseldir. VPN değildir ve IP adresini gizlemez. Ağ değiştirirken önce bağlantıyı durdur.")
@@ -369,8 +439,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model.pendingAction != nil || model.isBusy { return .terminateCancel }
-        if model.phase == .connected {
+        if model.pendingAction != nil || (model.isBusy && model.phase != .reconnecting) { return .terminateCancel }
+        if [.connected, .reconnecting].contains(model.phase) {
             let alert = NSAlert()
             alert.messageText = L("Bağlantıyı kapatarak çıkılsın mı?")
             alert.informativeText = L("Arka planda sürdür seçeneği bağlantıyı açık tutar. Uygulamayı yeniden açınca yönetmeye devam edebilirsin.")

@@ -99,5 +99,16 @@
   "BAŞARISIZ: ": "FAILED: ",
   "kapalı veya henüz hazır değil — doğrudan bağlantı ölçülüyor": "disconnected or not ready — measuring the direct connection",
   "açık": "connected",
-  "\nHTTP 403/404 gibi yanıtlar da TLS bağlantısının kurulduğunu gösterir.\nBu kontrol oturum açmayı, Roblox oyununa katılmayı veya Discord sesli sohbetini doğrulamaz.\nBu özellikleri uygulamaların içinden ayrıca dene.": "\nHTTP responses such as 403/404 also show that a TLS connection was established.\nThis check does not verify sign-in, joining a Roblox game, or Discord voice chat.\nTest those features separately in the applications."
+  "\nHTTP 403/404 gibi yanıtlar da TLS bağlantısının kurulduğunu gösterir.\nBu kontrol oturum açmayı, Roblox oyununa katılmayı veya Discord sesli sohbetini doğrulamaz.\nBu özellikleri uygulamaların içinden ayrıca dene.": "\nHTTP responses such as 403/404 also show that a TLS connection was established.\nThis check does not verify sign-in, joining a Roblox game, or Discord voice chat.\nTest those features separately in the applications.",
+  "Bağlantı koptuğunda otomatik yeniden bağlan": "Automatically reconnect after interruptions",
+  "Pencere kapalıyken de yeniden dener. Durdur düğmesi yeniden bağlanmayı iptal eder.": "Retries even when the window is closed. Stop cancels automatic reconnect.",
+  "Ayar bir sonraki bağlantıda uygulanacak.": "This setting will apply to the next connection.",
+  "Yeniden bağlanıyor…": "Reconnecting…",
+  "Deneme %d · %d saniye sonra. İptal etmek için Durdur'a bas.": "Attempt %d · retrying in %d seconds. Choose Stop to cancel.",
+  "Ağ durumu okunamadı.": "Could not read the network state.",
+  "Ağ bağlantısı değişti veya kesildi.": "The network connection changed or was interrupted.",
+  "Bağlantı kontrolleri art arda başarısız oldu.": "Consecutive connection checks failed.",
+  "İnternet bağlantısı bekleniyor.": "Waiting for an internet connection.",
+  "Geçersiz yeniden bağlanma ayarı.": "Invalid automatic reconnect setting.",
+  "Sürüm 1.4.0 · SpoofDPI 1.7.0 · Apple Silicon": "Version 1.4.0 · SpoofDPI 1.7.0 · Apple Silicon"
 }

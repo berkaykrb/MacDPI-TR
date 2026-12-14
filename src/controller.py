@@ -35,9 +35,146 @@ PROFILES = {
     "sni": ("Alternatif SNI", "sni", ["https://8.8.8.8/dns-query", "https://1.1.1.1/dns-query"]),
 }
 stopping = threading.Event()
+auto_reconnect = threading.Event()
+reconnect_settings_changed = threading.Event()
 runtime_status = {}
 PRIVILEGE_REQUIRED = 77
-ACTIVE_PHASES = {"starting", "connected", "stopping", "repairing"}
+ACTIVE_PHASES = {"starting", "connected", "reconnecting", "stopping", "repairing"}
+
+class ConnectionInterrupted(RuntimeError):
+    """A recoverable interruption after cleanup, not a configuration error."""
+
+def parse_network_signature(text):
+    networks = []
+    for block in re.findall(r"<dictionary>\s*\{([^{}]*)\}", text):
+        fields = dict(re.findall(r"^\s*(PrimaryInterface|PrimaryService|Router)\s*:\s*(\S+)\s*$", block, re.M))
+        if fields.get("PrimaryInterface"):
+            networks.append(tuple(fields.get(key, "") for key in ("PrimaryInterface", "PrimaryService", "Router")))
+    return tuple(sorted(set(networks)))
+
+def network_signature():
+    proc = subprocess.run(["/usr/sbin/scutil"],
+        input="show State:/Network/Global/IPv4\nshow State:/Network/Global/IPv6\nquit\n",
+        capture_output=True, text=True, timeout=3)
+    if proc.returncode:
+        raise RuntimeError("Ağ durumu okunamadı.")
+    networks = parse_network_signature(proc.stdout)
+    if not networks:
+        return None
+    addresses = []
+    for iface in sorted({item[0] for item in networks}):
+        text = run("/sbin/ifconfig", iface, timeout=3)
+        addresses.extend((iface, ip) for ip in re.findall(r"^\s*inet\s+(\S+)", text, re.M))
+    return networks, tuple(sorted(addresses))
+
+def dns_reachable(port=53):
+    # Check the actual local DNS->DoH->TUN path. A single failure is tolerated;
+    # never equate an individual blocked website with a broken connection.
+    ident = os.urandom(2)
+    query = ident + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(3)
+            sock.sendto(query, ("127.0.0.1", port))
+            reply, peer = sock.recvfrom(4096)
+        return (peer == ("127.0.0.1", port) and len(reply) >= 12 and reply[:2] == ident
+                and bool(reply[2] & 0x80) and reply[3] & 15 == 0 and int.from_bytes(reply[6:8], "big") > 0)
+    except OSError:
+        return False
+
+class HealthState:
+    def __init__(self, signature):
+        self.original = signature
+        self.reset()
+    def reset(self):
+        self.network_failures = 0
+        self.dns_failures = 0
+    def observe(self, signature, reachable):
+        self.network_failures = self.network_failures + 1 if signature != self.original or signature is None else 0
+        self.dns_failures = 0 if reachable else self.dns_failures + 1
+        if self.network_failures >= 2:
+            return "Ağ bağlantısı değişti veya kesildi."
+        if self.dns_failures >= 3:
+            return "Bağlantı kontrolleri art arda başarısız oldu."
+        return None
+
+class HealthMonitor:
+    def __init__(self, signature):
+        self.health = HealthState(signature)
+        self.closed = threading.Event()
+        self.interrupted = threading.Event()
+        self.reason = ""
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.lock = threading.Lock()
+    def reset(self):
+        with self.lock:
+            self.health.reset()
+            self.interrupted.clear()
+    def start(self):
+        self.thread.start()
+    def loop(self):
+        while not self.closed.wait(5):
+            if not auto_reconnect.is_set():
+                self.reset()
+                continue
+            try:
+                signature = network_signature()
+                reachable = dns_reachable() if signature == self.health.original else False
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                signature, reachable = None, False
+            if self.closed.is_set() or not auto_reconnect.is_set():
+                continue
+            with self.lock:
+                reason = self.health.observe(signature, reachable)
+                if reason:
+                    self.reason = reason
+                    self.interrupted.set()
+    def close(self):
+        self.closed.set()
+        deadline = time.monotonic() + 15
+        while self.thread.is_alive() and time.monotonic() < deadline:
+            self.thread.join(timeout=0.2)
+            heartbeat()
+
+def retry_delay(attempt):
+    return min(2 ** min(max(attempt, 1), 5), 30)
+
+def wait_for_retry(attempt):
+    delay = retry_delay(attempt)
+    deadline = time.monotonic() + delay
+    publish_status("reconnecting", retry_attempt=attempt, retry_at=time.time() + delay)
+    while not stopping.is_set() and auto_reconnect.is_set():
+        if time.monotonic() >= deadline:
+            return True
+        heartbeat()
+        stopping.wait(min(0.25, max(0, deadline - time.monotonic())))
+    return False
+
+def supervise(profile):
+    attempt = 0
+    connected_once = False
+    while not stopping.is_set():
+        try:
+            serve(profile)
+            return
+        except ConnectionInterrupted as error:
+            if stopping.is_set():
+                return
+            connected_at = runtime_status.get("connected_at")
+            connected_once = connected_once or connected_at is not None
+            # Do not retry a failed initial engine setup, or any attempt whose
+            # DNS/route cleanup failed. Never overwrite an unresolved backup.
+            if (not auto_reconnect.is_set() or stopping.is_set() or
+                    (STATE / "backup.json").exists() or not connected_once):
+                raise
+            if connected_at is not None and time.monotonic() - connected_at >= 60:
+                attempt = 0
+            runtime_status.pop("connected_at", None)
+            attempt += 1
+            publish_status("reconnecting", message=str(error))
+            if not wait_for_retry(attempt):
+                return
+            publish_status("starting", message="", retry_at=None)
 
 def run(*args, timeout=15):
     p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env={**os.environ, "LC_ALL": "C"})
@@ -177,6 +314,7 @@ class DNSBridge:
             max_packet_size = 4096
         class TCPS(socketserver.ThreadingTCPServer):
             daemon_threads = True
+            allow_reuse_address = True  # Rebind after reconnect/TCP TIME_WAIT.
         self.udp = UDPS(("127.0.0.1", port), UDP)
         try:
             self.tcp = TCPS(("127.0.0.1", port), TCP)
@@ -247,7 +385,8 @@ def clear_state():
 
 def publish_status(phase, **fields):
     runtime_status.update({key: translate(value) if key in ("message", "profile") else value for key, value in fields.items()})
-    runtime_status.update(schema=2, state=phase, pid=os.getpid(), updated_at=time.time())
+    runtime_status.update(schema=2, state=phase, pid=os.getpid(), updated_at=time.time(),
+                          auto_reconnect=auto_reconnect.is_set(), capabilities=["auto_reconnect"])
     atomic_json(STATE / "status.json", runtime_status, 0o644)
 
 def heartbeat():
@@ -313,6 +452,16 @@ class ControlServer:
             return {"ok": True, "state": "stopping"}
         if request.get("action") == "logs":
             return {"ok": True, "log": read_logs()}
+        if request.get("action") == "configure":
+            enabled = request.get("auto_reconnect")
+            if type(enabled) is not bool:
+                return {"ok": False, "error": "Geçersiz yeniden bağlanma ayarı."}
+            if enabled:
+                auto_reconnect.set()
+            else:
+                auto_reconnect.clear()
+            reconnect_settings_changed.set()
+            return {"ok": True, "auto_reconnect": auto_reconnect.is_set()}
         return {"ok": False, "error": "Desteklenmeyen işlem."}
     def loop(self):
         while not self.closed.is_set():
@@ -335,11 +484,11 @@ class ControlServer:
         self.sock.close()
         (STATE / "control.sock").unlink(missing_ok=True)
 
-def control_request(action):
+def control_request(action, **fields):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(4)
         sock.connect(str(STATE / "control.sock"))
-        sock.sendall(json.dumps({"action": action}).encode("utf-8") + b"\n")
+        sock.sendall(json.dumps({"action": action, **fields}).encode("utf-8") + b"\n")
         data = bytearray()
         while len(data) < 262144:
             part = sock.recv(8192)
@@ -393,11 +542,23 @@ def serve(profile):
     old = read_state()
     if old:
         recover(old)
-    service = active_service()
+    try:
+        signature = network_signature()
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        raise ConnectionInterrupted("Ağ durumu okunamadı.") from error
+    if signature is None:
+        raise ConnectionInterrupted("İnternet bağlantısı bekleniyor.")
+    try:
+        service = active_service()
+    except RuntimeError as error:
+        if "VPN/TUN" in str(error):
+            raise
+        raise ConnectionInterrupted("İnternet bağlantısı bekleniyor.") from error
     state = {"pid": os.getpid(), "fp": fingerprint(os.getpid()), "service": service,
              "dns": dns_servers(service), "dns_changed": False, "profile": profile}
     bridge = None
     proc = None
+    monitor = None
     cleanup_ok = False
     before = set(run("/sbin/ifconfig", "-l").split())
     atomic_json(STATE / "backup.json", state)
@@ -416,26 +577,36 @@ def serve(profile):
                 if stopping.is_set():
                     return
                 if proc.poll() is not None:
-                    raise RuntimeError("TUN başlatılamadı. /var/db/macdpi-tr/engine.log dosyasını kontrol et.")
+                    raise ConnectionInterrupted("TUN başlatılamadı. /var/db/macdpi-tr/engine.log dosyasını kontrol et.")
                 current = set(run("/sbin/ifconfig", "-l").split()) - before
                 if any(i.startswith("utun") for i in current) and route_interface() in current:
                     break
                 time.sleep(0.2)
             else:
-                raise RuntimeError("TUN rotası doğrulanamadı; bağlantı açılmadı.")
+                raise ConnectionInterrupted("TUN rotası doğrulanamadı; bağlantı açılmadı.")
             state["dns_changed"] = True
             atomic_json(STATE / "backup.json", state)
             set_dns(service, ["127.0.0.1"])
-            publish_status("connected", profile=PROFILES[profile][0], service=service)
+            publish_status("connected", profile=PROFILES[profile][0], service=service, message="",
+                           connected_at=time.monotonic(), retry_attempt=0, retry_at=None)
+            monitor = HealthMonitor(signature)
+            monitor.start()
             output("\nBAĞLANTI AÇIK — Discord/Roblox'u tamamen kapatıp yeniden aç.\n"
                   "Kapatmak için uygulamadaki Durdur düğmesi.\n"
                   "Bu bir VPN değildir; IP adresini gizlemez.\n", flush=True)
             while not stopping.wait(0.5):
+                if reconnect_settings_changed.is_set():
+                    reconnect_settings_changed.clear()
+                    monitor.reset()
                 if proc.poll() is not None:
-                    raise RuntimeError("SpoofDPI beklenmedik biçimde kapandı.")
+                    raise ConnectionInterrupted("SpoofDPI beklenmedik biçimde kapandı.")
+                if auto_reconnect.is_set() and monitor.interrupted.is_set():
+                    raise ConnectionInterrupted(monitor.reason)
                 publish_status("connected")
     finally:
         publish_status("stopping")
+        if monitor:
+            monitor.close()
         output("Ağ ayarları geri yükleniyor…", flush=True)
         errors = []
         try:
@@ -478,13 +649,14 @@ def status():
     except (OSError, ValueError, KeyError):
         return {"state": "unknown", "message": "Bağlantı durumu okunamadı; durumu eşitle."}
 
-def start_background(profile, owner_uid):
+def start_background(profile, owner_uid, reconnect=False):
     verify_engine()
     lock = prepare_state()
     try:
         with (STATE / "supervisor.log").open("wb") as log:
             proc = subprocess.Popen([sys.executable, str(HERE / "controller.py"), "run", "--profile", profile,
-                "--owner-uid", str(owner_uid), "--language", localization.LANGUAGE, "--lock-fd", str(lock)], stdin=subprocess.DEVNULL,
+                "--owner-uid", str(owner_uid), "--language", localization.LANGUAGE, "--lock-fd", str(lock),
+                "--auto-reconnect", "on" if reconnect else "off"], stdin=subprocess.DEVNULL,
                 stdout=log, stderr=log, start_new_session=True, close_fds=True, pass_fds=(lock,))
         end = time.monotonic() + 4
         while time.monotonic() < end:
@@ -498,7 +670,7 @@ def start_background(profile, owner_uid):
     finally:
         os.close(lock)
 
-def wait_stopped(timeout=35):
+def wait_stopped(timeout=60):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         value = status()
@@ -511,7 +683,8 @@ def wait_stopped(timeout=35):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "run", "stop", "recover", "status", "sync", "logs"])
+    parser.add_argument("action", choices=["start", "run", "stop", "recover", "status", "sync", "logs", "configure"])
+    parser.add_argument("--auto-reconnect", choices=["on", "off"], default="off")
     parser.add_argument("--language", choices=["en", "tr"], default="en")
     parser.add_argument("--profile", choices=PROFILES, default="strong")
     parser.add_argument("--owner-uid", type=int, default=int(os.environ.get("SUDO_UID", os.getuid())))
@@ -520,6 +693,10 @@ def main():
     localization.set_language(args.language)
     if args.action == "status":
         print(json.dumps(status(), ensure_ascii=False))
+        return
+    if args.action == "configure":
+        answer = control_request("configure", auto_reconnect=args.auto_reconnect == "on")
+        print(json.dumps(answer))
         return
     if args.action in ("stop", "logs"):
         try:
@@ -544,7 +721,7 @@ def main():
         output(read_logs())
         return
     if args.action == "start":
-        print(json.dumps(start_background(args.profile, args.owner_uid)))
+        print(json.dumps(start_background(args.profile, args.owner_uid, args.auto_reconnect == "on")))
         return
     if args.action == "stop":
         s = read_state()
@@ -579,13 +756,15 @@ def main():
                 output("Geri yüklenecek ayar yok.")
             publish_status("stopped", message="Ağ ayarları kontrol edildi ve geri yüklendi.")
         else:
+            if args.auto_reconnect == "on":
+                auto_reconnect.set()
             runtime_status.update(owner_uid=args.owner_uid, profile=PROFILES[args.profile][0])
             publish_status("starting")
             control = ControlServer(args.owner_uid)
             control.start()
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 signal.signal(sig, lambda *_: stopping.set())
-            serve(args.profile)
+            supervise(args.profile)
             publish_status("stopped", message="Bağlantı kapandı; önceki ağ ayarları geri yüklendi.")
     except Exception as e:
         publish_status("error", message=str(e), needs_recovery=(STATE / "backup.json").exists())

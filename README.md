@@ -21,6 +21,16 @@ If macOS blocks the local build, use the app-specific **Open Anyway** option in 
 
 When upgrading from 1.0, use **Sync status** if prompted. It fixes access to the old status directory without stopping the connection. Keep the old Terminal session open until you stop that old connection; subsequent starts use the background workflow.
 
+## Automatic reconnect
+
+Enable **Automatically reconnect after interruptions** to recover an established connection after the engine exits, the physical network/IP changes, or three consecutive DNS-path checks fail. The checkbox is off by default and its preference is saved. On a current active session, changing it takes effect immediately without another administrator prompt; sessions started by older versions apply it on the next manual start.
+
+The background supervisor restores the previous settings before retrying the same profile. Retry delays increase from 2 to 4, 8, 16 and at most 30 seconds. The UI shows **Reconnecting…**, the attempt number and countdown, with **Stop** available. A healthy connection lasting at least a minute resets the retry delay.
+
+**Stop always cancels retries**, even while waiting. Turning the checkbox off during a retry wait also cancels that wait. An unsuccessful initial setup, a configuration error or an incomplete cleanup is not retried automatically. The initial connection still requires normal macOS authorization. The feature works while the app window is closed if you choose **Keep in background**; a reboot or killed supervisor requires a manual start.
+
+While enabled, connection monitoring queries `example.com` through the local encrypted-DNS path. A single failed check or an individual blocked site does not trigger a reconnect.
+
 ## Network compatibility
 
 The app does not restrict operation by provider name. It uses TLS fragmentation, UDP/QUIC techniques and encrypted DNS. It may work on other networks using similar blocking methods, but results depend on the provider's regional infrastructure and filtering.
